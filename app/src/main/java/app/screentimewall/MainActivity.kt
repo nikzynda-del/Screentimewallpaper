@@ -2,12 +2,13 @@ package app.screentimewall
 
 import android.Manifest
 import android.app.Activity
+import android.app.WallpaperManager
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -16,7 +17,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
-/** One simple screen: pick colors or a photo, preview, apply, and switch on auto-update. */
+/** One simple screen: pick colors, photo and format, preview, apply, and switch on auto-update. */
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
@@ -82,6 +83,19 @@ class MainActivity : Activity() {
             refresh()
         })
 
+        val btnFormat = Button(this)
+        val showFormat = {
+            btnFormat.text = "Format: " + Renderer.FORMAT_SAMPLES[Prefs.format(this)]
+        }
+        showFormat()
+        btnFormat.setOnClickListener {
+            val next = (Prefs.format(this) + 1) % Renderer.FORMAT_SAMPLES.size
+            Prefs.setFormat(this, next)
+            showFormat()
+            refresh()
+        }
+        root.addView(btnFormat)
+
         val swSeconds = Switch(this)
         swSeconds.text = "Show seconds"
         swSeconds.isChecked = Prefs.showSeconds(this)
@@ -91,8 +105,17 @@ class MainActivity : Activity() {
         }
         root.addView(swSeconds)
 
+        val swCaption = Switch(this)
+        swCaption.text = "Show the small caption"
+        swCaption.isChecked = Prefs.showCaption(this)
+        swCaption.setOnCheckedChangeListener { _, on ->
+            Prefs.setShowCaption(this, on)
+            refresh()
+        }
+        root.addView(swCaption)
+
         val swHome = Switch(this)
-        swHome.text = "Also set the home screen wallpaper"
+        swHome.text = "Also set the home screen to a still picture (not with the live wallpaper)"
         swHome.isChecked = Prefs.alsoHome(this)
         swHome.setOnCheckedChangeListener { _, on -> Prefs.setAlsoHome(this, on) }
         root.addView(swHome)
@@ -128,7 +151,7 @@ class MainActivity : Activity() {
         root.addView(btnApply)
 
         val swService = Switch(this)
-        swService.text = "3. Update automatically when the screen turns off"
+        swService.text = "3. Update the lock screen when the screen turns off or on"
         swService.isChecked = Prefs.serviceEnabled(this)
         swService.setOnCheckedChangeListener { _, on ->
             Prefs.setServiceEnabled(this, on)
@@ -143,6 +166,22 @@ class MainActivity : Activity() {
             }
         }
         root.addView(swService)
+
+        val btnLive = Button(this)
+        btnLive.text = "4. Live ticking wallpaper for the home screen"
+        btnLive.setOnClickListener {
+            val i = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+            i.putExtra(
+                WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                ComponentName(this, LiveWallpaperService::class.java)
+            )
+            try {
+                startActivity(i)
+            } catch (e: Exception) {
+                startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
+            }
+        }
+        root.addView(btnLive)
 
         val btnBattery = Button(this)
         btnBattery.text = "Battery: set this app to unrestricted"
