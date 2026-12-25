@@ -22,6 +22,12 @@ object Prefs {
     fun showSeconds(c: Context): Boolean = p(c).getBoolean("show_seconds", true)
     fun setShowSeconds(c: Context, v: Boolean) = p(c).edit().putBoolean("show_seconds", v).apply()
 
+    fun showCaption(c: Context): Boolean = p(c).getBoolean("show_caption", true)
+    fun setShowCaption(c: Context, v: Boolean) = p(c).edit().putBoolean("show_caption", v).apply()
+
+    fun format(c: Context): Int = p(c).getInt("format", 0)
+    fun setFormat(c: Context, v: Int) = p(c).edit().putInt("format", v).apply()
+
     fun alsoHome(c: Context): Boolean = p(c).getBoolean("also_home", false)
     fun setAlsoHome(c: Context, v: Boolean) = p(c).edit().putBoolean("also_home", v).apply()
 
