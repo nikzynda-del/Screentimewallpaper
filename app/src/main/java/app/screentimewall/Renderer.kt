@@ -19,6 +19,17 @@ import java.util.Locale
 /** Draws the screen time on the chosen background and sets it as wallpaper. */
 object Renderer {
 
+    /** Names shown on the format button, in the same order as [lines]. */
+    val FORMAT_SAMPLES = listOf(
+        "3:12:45",
+        "03:12:45",
+        "3h 12m 45s",
+        "3 h 12 min 45 s",
+        "192 min",
+        "3 / 12 / 45  (three lines)",
+        "3h / 12min / 45s  (three lines)"
+    )
+
     @Suppress("DEPRECATION")
     fun screenSize(c: Context): Pair<Int, Int> {
         val wm = c.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -42,43 +53,84 @@ object Renderer {
         return Pair(w, h)
     }
 
-    fun format(ms: Long, seconds: Boolean): String {
+    /** The text rows for the chosen format (one row, or three for the stacked styles). */
+    fun lines(ms: Long, fmt: Int, seconds: Boolean): List<String> {
         val total = ms / 1000
         val h = total / 3600
         val m = (total % 3600) / 60
         val s = total % 60
-        return if (seconds) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
-        else String.format(Locale.US, "%d:%02d", h, m)
+        val minutes = total / 60
+        val us = Locale.US
+        return when (fmt) {
+            1 -> listOf(
+                if (seconds) String.format(us, "%02d:%02d:%02d", h, m, s)
+                else String.format(us, "%02d:%02d", h, m)
+            )
+            2 -> listOf(if (seconds) "${h}h ${m}m ${s}s" else "${h}h ${m}m")
+            3 -> listOf(if (seconds) "$h h $m min $s s" else "$h h $m min")
+            4 -> listOf("$minutes min")
+            5 -> if (seconds) listOf("$h", "$m", "$s") else listOf("$h", "$m")
+            6 -> if (seconds) listOf("${h}h", "${m}min", "${s}s") else listOf("${h}h", "${m}min")
+            else -> listOf(
+                if (seconds) String.format(us, "%d:%02d:%02d", h, m, s)
+                else String.format(us, "%d:%02d", h, m)
+            )
+        }
     }
 
-    fun render(c: Context, ms: Long): Bitmap {
-        val size = screenSize(c)
-        val w = size.first
-        val h = size.second
+    /** Single-line text used in the app's status line. */
+    fun format(ms: Long, seconds: Boolean): String = lines(ms, 0, seconds)[0]
+
+    /** The wallpaper without any text: solid color, or a cropped photo. */
+    fun background(c: Context, w: Int, h: Int): Bitmap {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         canvas.drawColor(Prefs.bgColor(c))
-
         val uriStr = Prefs.photoUri(c)
         if (uriStr != null) drawPhoto(c, canvas, Uri.parse(uriStr), w, h)
+        return bmp
+    }
+
+    /** Draws the time text (and optional caption) on top of whatever is on the canvas. */
+    fun drawTime(c: Context, canvas: Canvas, w: Int, h: Int, ms: Long) {
+        val rows = lines(ms, Prefs.format(c), Prefs.showSeconds(c))
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.color = Prefs.textColor(c)
         paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         paint.textAlign = Paint.Align.CENTER
 
-        val text = format(ms, Prefs.showSeconds(c))
-        paint.textSize = w * 0.22f
+        var size = if (rows.size > 1) w * 0.2f else w * 0.22f
+        paint.textSize = size
+        var widest = 0f
+        for (r in rows) widest = maxOf(widest, paint.measureText(r))
         val maxW = w * 0.9f
-        val tw = paint.measureText(text)
-        if (tw > maxW) paint.textSize = paint.textSize * maxW / tw
-        val baseline = h * 0.62f
-        canvas.drawText(text, w / 2f, baseline, paint)
+        if (widest > maxW) {
+            size = size * maxW / widest
+            paint.textSize = size
+        }
 
-        val small = Paint(paint)
-        small.textSize = w * 0.045f
-        small.alpha = 180
-        canvas.drawText("screen time today", w / 2f, baseline + w * 0.07f, small)
+        val lineH = size * 1.1f
+        val total = lineH * rows.size
+        val centerY = h * 0.6f
+        var y = centerY - total / 2f + size * 0.9f
+        for (r in rows) {
+            canvas.drawText(r, w / 2f, y, paint)
+            y += lineH
+        }
+
+        if (Prefs.showCaption(c)) {
+            val small = Paint(paint)
+            small.textSize = w * 0.045f
+            small.alpha = 180
+            canvas.drawText("screen time today", w / 2f, centerY + total / 2f + w * 0.07f, small)
+        }
+    }
+
+    fun render(c: Context, ms: Long): Bitmap {
+        val size = screenSize(c)
+        val bmp = background(c, size.first, size.second)
+        drawTime(c, Canvas(bmp), size.first, size.second, ms)
         return bmp
     }
 
