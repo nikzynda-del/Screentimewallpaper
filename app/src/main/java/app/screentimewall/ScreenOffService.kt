@@ -11,25 +11,31 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 
-/** Keeps a receiver alive that refreshes the wallpaper whenever the screen turns off. */
+/** Keeps a receiver alive that refreshes the lock screen wallpaper when the screen turns off or on. */
 class ScreenOffService : Service() {
 
     private var registered = false
+    private var lastApply = 0L
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) {
-                val app = context.applicationContext
-                Thread {
-                    try {
-                        Renderer.apply(app)
-                    } catch (e: Exception) {
-                        Log.w("ScreenTimeWall", "Could not set wallpaper", e)
-                    }
-                }.start()
-            }
+            val action = intent.action
+            if (action != Intent.ACTION_SCREEN_OFF && action != Intent.ACTION_SCREEN_ON) return
+            val now = SystemClock.elapsedRealtime()
+            // The "on" event right after an "off" one would just repeat the same picture.
+            if (action == Intent.ACTION_SCREEN_ON && now - lastApply < 5_000L) return
+            lastApply = now
+            val app = context.applicationContext
+            Thread {
+                try {
+                    Renderer.apply(app)
+                } catch (e: Exception) {
+                    Log.w("ScreenTimeWall", "Could not set wallpaper", e)
+                }
+            }.start()
         }
     }
 
@@ -46,7 +52,7 @@ class ScreenOffService : Service() {
         )
         val notification = Notification.Builder(this, channelId)
             .setContentTitle("Screen time wallpaper")
-            .setContentText("Updates the lock screen when the phone locks")
+            .setContentText("Updates the lock screen when the screen turns off or on")
             .setSmallIcon(android.R.drawable.ic_menu_recent_history)
             .setOngoing(true)
             .build()
@@ -55,7 +61,9 @@ class ScreenOffService : Service() {
         } else {
             startForeground(1, notification)
         }
-        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        val filter = IntentFilter()
+        filter.addAction(Intent.ACTION_SCREEN_OFF)
+        filter.addAction(Intent.ACTION_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
