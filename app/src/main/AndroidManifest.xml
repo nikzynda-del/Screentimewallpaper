@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <uses-feature
+        android:name="android.software.live_wallpaper"
+        android:required="false" />
+
     <application
         android:allowBackup="false"
         android:label="Screen time wallpaper"
@@ -31,7 +35,20 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Refreshes the lock screen wallpaper with the daily screen time when the screen turns off" />
+                android:value="Refreshes the lock screen wallpaper with the daily screen time when the screen turns off or on" />
+        </service>
+
+        <service
+            android:name=".LiveWallpaperService"
+            android:exported="true"
+            android:label="Screen time (live)"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/live_wallpaper" />
         </service>
 
         <receiver
