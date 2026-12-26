@@ -28,6 +28,12 @@ object Prefs {
     fun format(c: Context): Int = p(c).getInt("format", 0)
     fun setFormat(c: Context, v: Int) = p(c).edit().putInt("format", v).apply()
 
+    fun breakEnabled(c: Context): Boolean = p(c).getBoolean("break_enabled", false)
+    fun setBreakEnabled(c: Context, v: Boolean) = p(c).edit().putBoolean("break_enabled", v).apply()
+
+    fun breakMinutes(c: Context): Int = p(c).getInt("break_minutes", 15).coerceIn(5, 60)
+    fun setBreakMinutes(c: Context, v: Int) = p(c).edit().putInt("break_minutes", v.coerceIn(5, 60)).apply()
+
     fun alsoHome(c: Context): Boolean = p(c).getBoolean("also_home", false)
     fun setAlsoHome(c: Context, v: Boolean) = p(c).edit().putBoolean("also_home", v).apply()
 
