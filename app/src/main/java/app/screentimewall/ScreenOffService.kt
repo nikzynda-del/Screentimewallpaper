@@ -11,31 +11,18 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.SystemClock
-import android.util.Log
 
-/** Keeps a receiver alive that refreshes the lock screen wallpaper when the screen turns off or on. */
+/** Keeps a receiver alive that reacts when the screen turns off or on. */
 class ScreenOffService : Service() {
 
     private var registered = false
-    private var lastApply = 0L
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            val action = intent.action
-            if (action != Intent.ACTION_SCREEN_OFF && action != Intent.ACTION_SCREEN_ON) return
-            val now = SystemClock.elapsedRealtime()
-            // The "on" event right after an "off" one would just repeat the same picture.
-            if (action == Intent.ACTION_SCREEN_ON && now - lastApply < 5_000L) return
-            lastApply = now
-            val app = context.applicationContext
-            Thread {
-                try {
-                    Renderer.apply(app)
-                } catch (e: Exception) {
-                    Log.w("ScreenTimeWall", "Could not set wallpaper", e)
-                }
-            }.start()
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> ScreenEvents.onScreenOff(context)
+                Intent.ACTION_SCREEN_ON -> ScreenEvents.onScreenOn(context)
+            }
         }
     }
 
@@ -52,7 +39,7 @@ class ScreenOffService : Service() {
         )
         val notification = Notification.Builder(this, channelId)
             .setContentTitle("Screen time wallpaper")
-            .setContentText("Updates the lock screen when the screen turns off or on")
+            .setContentText("Updates the lock screen and eye break reminders")
             .setSmallIcon(android.R.drawable.ic_menu_recent_history)
             .setOngoing(true)
             .build()
@@ -70,6 +57,7 @@ class ScreenOffService : Service() {
             registerReceiver(receiver, filter)
         }
         registered = true
+        BreakReminder.start(this)
     }
 
     override fun onDestroy() {
