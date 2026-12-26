@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -151,7 +152,7 @@ class MainActivity : Activity() {
         root.addView(btnApply)
 
         val swService = Switch(this)
-        swService.text = "3. Update the lock screen when the screen turns off or on"
+        swService.text = "3. Background helper (lock screen updates and reminders)"
         swService.isChecked = Prefs.serviceEnabled(this)
         swService.setOnCheckedChangeListener { _, on ->
             Prefs.setServiceEnabled(this, on)
@@ -182,6 +183,49 @@ class MainActivity : Activity() {
             }
         }
         root.addView(btnLive)
+
+        root.addView(label("Eye break reminder"))
+
+        val breakLabel = TextView(this)
+        breakLabel.textSize = 16f
+        val showBreakLabel = {
+            breakLabel.text = "Remind me after " + Prefs.breakMinutes(this) + " min of use"
+        }
+        showBreakLabel()
+
+        val swBreak = Switch(this)
+        swBreak.text = "Vibrate to remind me to look into the distance"
+        swBreak.isChecked = Prefs.breakEnabled(this)
+        swBreak.setOnCheckedChangeListener { _, on ->
+            Prefs.setBreakEnabled(this, on)
+            if (on) {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+                }
+                BreakReminder.start(this)
+            } else {
+                BreakReminder.cancel()
+            }
+        }
+        root.addView(swBreak)
+        root.addView(breakLabel)
+
+        val breakBar = SeekBar(this)
+        breakBar.max = 55
+        breakBar.progress = Prefs.breakMinutes(this) - 5
+        breakBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                Prefs.setBreakMinutes(this@MainActivity, progress + 5)
+                showBreakLabel()
+                if (fromUser && Prefs.breakEnabled(this@MainActivity)) {
+                    BreakReminder.start(this@MainActivity)
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        root.addView(breakBar)
 
         val btnBattery = Button(this)
         btnBattery.text = "Battery: set this app to unrestricted"
