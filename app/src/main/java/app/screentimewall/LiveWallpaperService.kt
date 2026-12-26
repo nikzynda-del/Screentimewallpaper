@@ -1,7 +1,12 @@
 package app.screentimewall
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -10,7 +15,9 @@ import android.view.SurfaceHolder
 
 /**
  * Live wallpaper for the home screen: draws the screen time and updates it every second
- * while the home screen is visible. Uses the same colors, photo and format as the lock screen.
+ * while the home screen is visible. It also refreshes the lock screen picture whenever the
+ * screen turns off or on, because the system keeps the active wallpaper alive (unlike a
+ * plain background service, which some phones kill).
  */
 class LiveWallpaperService : WallpaperService() {
 
@@ -23,6 +30,16 @@ class LiveWallpaperService : WallpaperService() {
         private var baseElapsed = 0L
         private var background: Bitmap? = null
         private var backgroundKey = ""
+        private var receiverRegistered = false
+
+        private val screenReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_OFF -> ScreenEvents.onScreenOff(context)
+                    Intent.ACTION_SCREEN_ON -> ScreenEvents.onScreenOn(context)
+                }
+            }
+        }
 
         private val ticker = object : Runnable {
             override fun run() {
@@ -77,6 +94,22 @@ class LiveWallpaperService : WallpaperService() {
             }
         }
 
+        override fun onCreate(surfaceHolder: SurfaceHolder) {
+            super.onCreate(surfaceHolder)
+            val filter = IntentFilter()
+            filter.addAction(Intent.ACTION_SCREEN_OFF)
+            filter.addAction(Intent.ACTION_SCREEN_ON)
+            if (Build.VERSION.SDK_INT >= 33) {
+                this@LiveWallpaperService.registerReceiver(
+                    screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED
+                )
+            } else {
+                this@LiveWallpaperService.registerReceiver(screenReceiver, filter)
+            }
+            receiverRegistered = true
+            BreakReminder.start(applicationContext)
+        }
+
         override fun onVisibilityChanged(visible: Boolean) {
             this.visible = visible
             handler.removeCallbacks(ticker)
@@ -100,6 +133,14 @@ class LiveWallpaperService : WallpaperService() {
         override fun onDestroy() {
             visible = false
             handler.removeCallbacks(ticker)
+            if (receiverRegistered) {
+                try {
+                    this@LiveWallpaperService.unregisterReceiver(screenReceiver)
+                } catch (e: Exception) {
+                    // Already unregistered.
+                }
+                receiverRegistered = false
+            }
             background = null
             super.onDestroy()
         }
