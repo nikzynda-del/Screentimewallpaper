@@ -34,6 +34,9 @@ object Prefs {
     fun breakMinutes(c: Context): Int = p(c).getInt("break_minutes", 15).coerceIn(5, 60)
     fun setBreakMinutes(c: Context, v: Int) = p(c).edit().putInt("break_minutes", v.coerceIn(5, 60)).apply()
 
+    fun breakSeconds(c: Context): Int = p(c).getInt("break_seconds", 20).coerceIn(10, 120)
+    fun setBreakSeconds(c: Context, v: Int) = p(c).edit().putInt("break_seconds", v.coerceIn(10, 120)).apply()
+
     fun alsoHome(c: Context): Boolean = p(c).getBoolean("also_home", false)
     fun setAlsoHome(c: Context, v: Boolean) = p(c).edit().putBoolean("also_home", v).apply()
 
