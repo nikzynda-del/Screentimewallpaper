@@ -40,6 +40,9 @@ object Prefs {
     fun breakOverlay(c: Context): Boolean = p(c).getBoolean("break_overlay", true)
     fun setBreakOverlay(c: Context, v: Boolean) = p(c).edit().putBoolean("break_overlay", v).apply()
 
+    fun breakSessionStart(c: Context): Long = p(c).getLong("break_session_start", 0L)
+    fun setBreakSessionStart(c: Context, v: Long) = p(c).edit().putLong("break_session_start", v).apply()
+
     fun alsoHome(c: Context): Boolean = p(c).getBoolean("also_home", false)
     fun setAlsoHome(c: Context, v: Boolean) = p(c).edit().putBoolean("also_home", v).apply()
 
