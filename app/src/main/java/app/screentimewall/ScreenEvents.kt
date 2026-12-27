@@ -53,6 +53,9 @@ object BreakReminder {
     /** SystemClock.elapsedRealtime() when the next reminder is due; 0 means none planned. */
     private var nextDue = 0L
 
+    /** SystemClock.elapsedRealtime() the alarm was planned for (used only by the log). */
+    private var armedAt = 0L
+
     /** Call when a component starts, to pick up a screen that is already on. */
     fun start(c: Context) {
         val app = c.applicationContext
@@ -84,7 +87,7 @@ object BreakReminder {
         val interval = Prefs.breakMinutes(app) * 60_000L
         if (!screenOn) {
             screenOn = true
-            val continuing = screenOffAt != 0L && now - screenOffAt < RESET_GAP_MS && nextDue != 0L
+            val continuing = screenOffAt != 0L && now - screenOffAt < RESET_GAP_MS && nextDue > now
             if (!continuing) nextDue = now + interval
         } else if (nextDue == 0L) {
             nextDue = now + interval
@@ -113,9 +116,11 @@ object BreakReminder {
         screenOn = true
         val now = SystemClock.elapsedRealtime()
         val seconds = Prefs.breakSeconds(app)
+        val useOverlay = Prefs.breakOverlay(app) && Settings.canDrawOverlays(app)
+        logAlarm(app, useOverlay)
         nextDue = now + seconds * 1000L + Prefs.breakMinutes(app) * 60_000L
         arm(app)
-        if (Settings.canDrawOverlays(app)) {
+        if (useOverlay) {
             BreakOverlay.show(app, seconds)
         } else {
             notifyBreak(app)
@@ -135,6 +140,7 @@ object BreakReminder {
         val now = SystemClock.elapsedRealtime()
         val at = now + maxOf(nextDue - now, 1_000L)
         val pi = pending(app)
+        armedAt = at
         try {
             if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
                 am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
@@ -151,6 +157,31 @@ object BreakReminder {
         am.cancel(pending(app))
     }
 
+    /** Temporary diagnostics: a quiet notification saying how late the alarm arrived. */
+    private fun logAlarm(app: Context, overlayAllowed: Boolean) {
+        try {
+            val now = SystemClock.elapsedRealtime()
+            val late = if (armedAt == 0L) "?" else ((now - armedAt) / 1000L).toString()
+            val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                .format(java.util.Date())
+            val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(
+                NotificationChannel("screentimewall_log", "Reminder log", NotificationManager.IMPORTANCE_LOW)
+            )
+            val n = Notification.Builder(app, "screentimewall_log")
+                .setContentTitle("Reminder log")
+                .setContentText(
+                    "Fired at " + time + ", " + late + " s after it was due. Break screen: " +
+                        (if (overlayAllowed) "shown" else "notification only")
+                )
+                .setSmallIcon(android.R.drawable.ic_menu_info_details)
+                .build()
+            nm.notify(3, n)
+        } catch (e: Exception) {
+            // Diagnostics only.
+        }
+    }
+
     private fun notifyBreak(app: Context) {
         val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(CHANNEL, "Przerwy dla oczu", NotificationManager.IMPORTANCE_HIGH)
@@ -160,7 +191,7 @@ object BreakReminder {
         nm.createNotificationChannel(channel)
         val n = Notification.Builder(app, CHANNEL)
             .setContentTitle("Przerwa dla oczu")
-            .setContentText("Odłóż telefon i spójrz w dal przez 20 sekund.")
+            .setContentText("Odłóż telefon i spójrz w dal przez " + Prefs.breakSeconds(app) + " sekund.")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setCategory(Notification.CATEGORY_REMINDER)
             .setAutoCancel(true)
