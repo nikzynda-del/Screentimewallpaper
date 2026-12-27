@@ -37,6 +37,9 @@ object Prefs {
     fun breakSeconds(c: Context): Int = p(c).getInt("break_seconds", 20).coerceIn(10, 120)
     fun setBreakSeconds(c: Context, v: Int) = p(c).edit().putInt("break_seconds", v.coerceIn(10, 120)).apply()
 
+    fun breakOverlay(c: Context): Boolean = p(c).getBoolean("break_overlay", true)
+    fun setBreakOverlay(c: Context, v: Boolean) = p(c).edit().putBoolean("break_overlay", v).apply()
+
     fun alsoHome(c: Context): Boolean = p(c).getBoolean("also_home", false)
     fun setAlsoHome(c: Context, v: Boolean) = p(c).edit().putBoolean("also_home", v).apply()
 
