@@ -49,6 +49,7 @@ object BreakReminder {
     private var appContext: Context? = null
     private var screenOn = false
     private var screenOffAt = 0L
+    private var lastRealOn = 0L
 
     /** SystemClock.elapsedRealtime() when the next reminder is due; 0 means none planned. */
     private var nextDue = 0L
@@ -61,7 +62,7 @@ object BreakReminder {
         val app = c.applicationContext
         appContext = app
         val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (pm.isInteractive) onScreenOn(app) else onScreenOff(app)
+        if (pm.isInteractive) handleOn(app, false) else onScreenOff(app)
     }
 
     /** Starts counting the interval again from now (after changing the interval). */
@@ -76,8 +77,17 @@ object BreakReminder {
         BreakOverlay.dismiss()
     }
 
+    /** The screen really turned on (a system event). */
     fun onScreenOn(c: Context) {
-        val app = c.applicationContext
+        handleOn(c.applicationContext, true)
+    }
+
+    private fun newSession(app: Context, now: Long, interval: Long) {
+        nextDue = now + interval
+        Prefs.setBreakSessionStart(app, System.currentTimeMillis())
+    }
+
+    private fun handleOn(app: Context, real: Boolean) {
         appContext = app
         if (!Prefs.breakEnabled(app)) {
             cancelAlarm(app)
@@ -85,12 +95,22 @@ object BreakReminder {
         }
         val now = SystemClock.elapsedRealtime()
         val interval = Prefs.breakMinutes(app) * 60_000L
-        if (!screenOn) {
+        if (real) {
+            // The service and the wallpaper both report the same event: handle it once.
+            if (now - lastRealOn < 1_500L) {
+                arm(app)
+                return
+            }
+            lastRealOn = now
+            val continuing = !screenOn && screenOffAt != 0L &&
+                now - screenOffAt < RESET_GAP_MS && nextDue > now
+            // A real "screen on" with the old state still saying "on" means we missed the
+            // "off" event, so it is always a fresh session.
+            if (!continuing) newSession(app, now, interval)
             screenOn = true
-            val continuing = screenOffAt != 0L && now - screenOffAt < RESET_GAP_MS && nextDue > now
-            if (!continuing) nextDue = now + interval
-        } else if (nextDue == 0L) {
-            nextDue = now + interval
+        } else if (!screenOn || nextDue <= now) {
+            newSession(app, now, interval)
+            screenOn = true
         }
         arm(app)
     }
@@ -113,12 +133,21 @@ object BreakReminder {
         if (!Prefs.breakEnabled(app)) return
         val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
         if (!pm.isInteractive) return
-        screenOn = true
         val now = SystemClock.elapsedRealtime()
+        val interval = Prefs.breakMinutes(app) * 60_000L
+        val sinceSession = System.currentTimeMillis() - Prefs.breakSessionStart(app)
+        // An alarm that arrives right as the screen turns on, or before a full interval of
+        // use, is a leftover from an earlier session: drop it and plan a proper one.
+        if (now - lastRealOn < 3_000L || sinceSession < interval - 10_000L) {
+            logAlarm(app, "ignored: too early")
+            handleOn(app, false)
+            return
+        }
+        screenOn = true
         val seconds = Prefs.breakSeconds(app)
         val useOverlay = Prefs.breakOverlay(app) && Settings.canDrawOverlays(app)
-        logAlarm(app, useOverlay)
-        nextDue = now + seconds * 1000L + Prefs.breakMinutes(app) * 60_000L
+        logAlarm(app, if (useOverlay) "break screen shown" else "notification only")
+        nextDue = now + seconds * 1000L + interval
         arm(app)
         if (useOverlay) {
             BreakOverlay.show(app, seconds)
@@ -158,7 +187,7 @@ object BreakReminder {
     }
 
     /** Temporary diagnostics: a quiet notification saying how late the alarm arrived. */
-    private fun logAlarm(app: Context, overlayAllowed: Boolean) {
+    private fun logAlarm(app: Context, what: String) {
         try {
             val now = SystemClock.elapsedRealtime()
             val late = if (armedAt == 0L) "?" else ((now - armedAt) / 1000L).toString()
@@ -170,10 +199,7 @@ object BreakReminder {
             )
             val n = Notification.Builder(app, "screentimewall_log")
                 .setContentTitle("Reminder log")
-                .setContentText(
-                    "Fired at " + time + ", " + late + " s after it was due. Break screen: " +
-                        (if (overlayAllowed) "shown" else "notification only")
-                )
+                .setContentText("Fired at " + time + ", " + late + " s after it was due: " + what)
                 .setSmallIcon(android.R.drawable.ic_menu_info_details)
                 .build()
             nm.notify(3, n)
