@@ -228,6 +228,12 @@ class MainActivity : Activity() {
         })
         root.addView(breakBar)
 
+        val swOverlay = Switch(this)
+        swOverlay.text = "Show the full-screen break screen (off = only a vibrating notification)"
+        swOverlay.isChecked = Prefs.breakOverlay(this)
+        swOverlay.setOnCheckedChangeListener { _, on -> Prefs.setBreakOverlay(this, on) }
+        root.addView(swOverlay)
+
         val secondsLabel = TextView(this)
         secondsLabel.textSize = 16f
         secondsLabel.setPadding(0, dp(12), 0, 0)
