@@ -1,36 +1,57 @@
 package app.screentimewall
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.Settings
 import android.util.Log
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/** Fires when the system alarm for the eye break goes off. */
+class BreakAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        BreakReminder.onAlarm(context)
+    }
+}
 
 /** Reminds you to look into the distance after a stretch of continuous phone use. */
 object BreakReminder {
     private const val CHANNEL = "screentimewall_break"
     private const val NOTIFICATION_ID = 2
+    private const val ALARM_REQUEST = 77
 
     /** A screen-off gap this long counts as a real break and restarts the timer. */
     private const val RESET_GAP_MS = 20_000L
 
-    private val handler = Handler(Looper.getMainLooper())
     private var appContext: Context? = null
     private var screenOn = false
-    private var streakStart = 0L
     private var screenOffAt = 0L
 
-    private val fire = Runnable {
-        val app = appContext
-        if (app != null && Prefs.breakEnabled(app) && screenOn) {
-            notifyBreak(app)
-            schedule(app)
-        }
-    }
+    /** SystemClock.elapsedRealtime() when the next reminder is due; 0 means none planned. */
+    private var nextDue = 0L
 
     /** Call when a component starts, to pick up a screen that is already on. */
     fun start(c: Context) {
@@ -40,42 +61,94 @@ object BreakReminder {
         if (pm.isInteractive) onScreenOn(app) else onScreenOff(app)
     }
 
-    fun cancel() {
-        handler.removeCallbacks(fire)
+    /** Starts counting the interval again from now (after changing the interval). */
+    fun restart(c: Context) {
+        nextDue = 0L
+        start(c)
+    }
+
+    fun cancel(c: Context) {
+        nextDue = 0L
+        cancelAlarm(c.applicationContext)
+        BreakOverlay.dismiss()
     }
 
     fun onScreenOn(c: Context) {
         val app = c.applicationContext
         appContext = app
         if (!Prefs.breakEnabled(app)) {
-            handler.removeCallbacks(fire)
+            cancelAlarm(app)
             return
         }
         val now = SystemClock.elapsedRealtime()
+        val interval = Prefs.breakMinutes(app) * 60_000L
         if (!screenOn) {
-            if (streakStart == 0L || screenOffAt == 0L || now - screenOffAt >= RESET_GAP_MS) {
-                streakStart = now
-            }
             screenOn = true
+            val continuing = screenOffAt != 0L && now - screenOffAt < RESET_GAP_MS && nextDue != 0L
+            if (!continuing) nextDue = now + interval
+        } else if (nextDue == 0L) {
+            nextDue = now + interval
         }
-        schedule(app)
+        arm(app)
     }
 
     fun onScreenOff(c: Context) {
-        appContext = c.applicationContext
-        handler.removeCallbacks(fire)
+        val app = c.applicationContext
+        appContext = app
+        cancelAlarm(app)
+        BreakOverlay.dismiss()
         if (screenOn) {
             screenOn = false
             screenOffAt = SystemClock.elapsedRealtime()
         }
     }
 
-    private fun schedule(app: Context) {
-        handler.removeCallbacks(fire)
-        val interval = Prefs.breakMinutes(app) * 60_000L
-        val elapsed = SystemClock.elapsedRealtime() - streakStart
-        val next = (elapsed / interval + 1) * interval
-        handler.postDelayed(fire, next - elapsed)
+    /** Called by the system alarm. */
+    fun onAlarm(c: Context) {
+        val app = c.applicationContext
+        appContext = app
+        if (!Prefs.breakEnabled(app)) return
+        val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isInteractive) return
+        screenOn = true
+        val now = SystemClock.elapsedRealtime()
+        val seconds = Prefs.breakSeconds(app)
+        nextDue = now + seconds * 1000L + Prefs.breakMinutes(app) * 60_000L
+        arm(app)
+        if (Settings.canDrawOverlays(app)) {
+            BreakOverlay.show(app, seconds)
+        } else {
+            notifyBreak(app)
+        }
+    }
+
+    private fun pending(app: Context): PendingIntent {
+        val intent = Intent(app, BreakAlarmReceiver::class.java)
+        return PendingIntent.getBroadcast(
+            app, ALARM_REQUEST, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+
+    private fun arm(app: Context) {
+        val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val now = SystemClock.elapsedRealtime()
+        val at = now + maxOf(nextDue - now, 1_000L)
+        val pi = pending(app)
+        try {
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+                am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+            } else {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pi)
+            }
+        } catch (e: Exception) {
+            Log.w("ScreenTimeWall", "Could not set the alarm", e)
+        }
+    }
+
+    private fun cancelAlarm(app: Context) {
+        val am = app.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        am.cancel(pending(app))
     }
 
     private fun notifyBreak(app: Context) {
@@ -94,6 +167,167 @@ object BreakReminder {
             .setTimeoutAfter(60_000L)
             .build()
         nm.notify(NOTIFICATION_ID, n)
+    }
+}
+
+/** Full-screen countdown shown over every app. Hold the button for 5 seconds to skip it. */
+object BreakOverlay {
+    private val handler = Handler(Looper.getMainLooper())
+    private var appContext: Context? = null
+    private var view: View? = null
+    private var number: TextView? = null
+    private var endAt = 0L
+    private var focusRequest: AudioFocusRequest? = null
+
+    private val skip = Runnable { dismiss() }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            val left = ((endAt - SystemClock.elapsedRealtime() + 999L) / 1000L).toInt()
+            if (left <= 0) {
+                dismiss()
+                return
+            }
+            number?.text = left.toString()
+            handler.postDelayed(this, 250L)
+        }
+    }
+
+    fun show(c: Context, seconds: Int) {
+        val app = c.applicationContext
+        if (view != null || !Settings.canDrawOverlays(app)) return
+        appContext = app
+        val density = app.resources.displayMetrics.density
+        val pad = (24 * density).toInt()
+
+        val root = LinearLayout(app)
+        root.orientation = LinearLayout.VERTICAL
+        root.gravity = Gravity.CENTER
+        root.setBackgroundColor(0xF2000000.toInt())
+        root.setPadding(pad, pad, pad, pad)
+        root.isClickable = true
+
+        val title = TextView(app)
+        title.text = "Przerwa dla oczu"
+        title.textSize = 26f
+        title.setTextColor(0xFFFFFFFF.toInt())
+        title.gravity = Gravity.CENTER
+        root.addView(title)
+
+        val hint = TextView(app)
+        hint.text = "Odłóż telefon i spójrz w dal."
+        hint.textSize = 18f
+        hint.setTextColor(0xFFBBBBBB.toInt())
+        hint.gravity = Gravity.CENTER
+        hint.setPadding(0, pad / 2, 0, pad)
+        root.addView(hint)
+
+        val count = TextView(app)
+        count.textSize = 96f
+        count.setTextColor(0xFFFFFFFF.toInt())
+        count.gravity = Gravity.CENTER
+        count.text = seconds.toString()
+        root.addView(count)
+
+        val button = Button(app)
+        button.text = "Potrzebuję telefonu (przytrzymaj 5 s)"
+        button.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> handler.postDelayed(skip, 5_000L)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> handler.removeCallbacks(skip)
+            }
+            true
+        }
+        val bp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        bp.topMargin = pad * 2
+        root.addView(button, bp)
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        try {
+            wm.addView(root, lp)
+        } catch (e: Exception) {
+            Log.w("ScreenTimeWall", "Could not show the break screen", e)
+            return
+        }
+        view = root
+        number = count
+        endAt = SystemClock.elapsedRealtime() + seconds * 1000L
+        vibrate(app)
+        pauseMedia(app)
+        handler.post(tick)
+    }
+
+    fun dismiss() {
+        handler.removeCallbacks(tick)
+        handler.removeCallbacks(skip)
+        val app = appContext
+        val v = view
+        if (app != null && v != null) {
+            try {
+                val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                wm.removeView(v)
+            } catch (e: Exception) {
+                // Already removed.
+            }
+            resumeMedia(app)
+        }
+        view = null
+        number = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun vibrate(app: Context) {
+        try {
+            val vibrator: Vibrator = if (Build.VERSION.SDK_INT >= 31) {
+                (app.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+            } else {
+                app.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 300, 150, 300), -1))
+        } catch (e: Exception) {
+            // No vibrator available.
+        }
+    }
+
+    /** Asks other apps to pause their sound while the break screen is up. */
+    private fun pauseMedia(app: Context) {
+        try {
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener { }
+                .build()
+            am.requestAudioFocus(req)
+            focusRequest = req
+        } catch (e: Exception) {
+            // Best effort only.
+        }
+    }
+
+    private fun resumeMedia(app: Context) {
+        try {
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            focusRequest?.let { am.abandonAudioFocusRequest(it) }
+        } catch (e: Exception) {
+            // Best effort only.
+        }
+        focusRequest = null
     }
 }
 
