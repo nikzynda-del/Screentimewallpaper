@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -204,7 +205,7 @@ class MainActivity : Activity() {
                 }
                 BreakReminder.start(this)
             } else {
-                BreakReminder.cancel()
+                BreakReminder.cancel(this)
             }
         }
         root.addView(swBreak)
@@ -218,7 +219,7 @@ class MainActivity : Activity() {
                 Prefs.setBreakMinutes(this@MainActivity, progress + 5)
                 showBreakLabel()
                 if (fromUser && Prefs.breakEnabled(this@MainActivity)) {
-                    BreakReminder.start(this@MainActivity)
+                    BreakReminder.restart(this@MainActivity)
                 }
             }
 
@@ -226,6 +227,49 @@ class MainActivity : Activity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
         root.addView(breakBar)
+
+        val secondsLabel = TextView(this)
+        secondsLabel.textSize = 16f
+        secondsLabel.setPadding(0, dp(12), 0, 0)
+        val showSecondsLabel = {
+            secondsLabel.text = "Break screen length: " + Prefs.breakSeconds(this) + " s"
+        }
+        showSecondsLabel()
+        root.addView(secondsLabel)
+
+        val secondsBar = SeekBar(this)
+        secondsBar.max = 22
+        secondsBar.progress = (Prefs.breakSeconds(this) - 10) / 5
+        secondsBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                Prefs.setBreakSeconds(this@MainActivity, 10 + progress * 5)
+                showSecondsLabel()
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+        root.addView(secondsBar)
+
+        val btnOverlay = Button(this)
+        btnOverlay.text = "Allow display over other apps (for the break screen)"
+        btnOverlay.setOnClickListener {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + packageName))
+            )
+        }
+        root.addView(btnOverlay)
+
+        val btnTest = Button(this)
+        btnTest.text = "Test the break screen now"
+        btnTest.setOnClickListener {
+            if (Settings.canDrawOverlays(this)) {
+                BreakOverlay.show(this, Prefs.breakSeconds(this))
+            } else {
+                Toast.makeText(this, "Allow display over other apps first.", Toast.LENGTH_LONG).show()
+            }
+        }
+        root.addView(btnTest)
 
         val btnBattery = Button(this)
         btnBattery.text = "Battery: set this app to unrestricted"
