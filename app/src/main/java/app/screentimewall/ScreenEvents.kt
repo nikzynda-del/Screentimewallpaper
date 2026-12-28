@@ -43,8 +43,8 @@ object BreakReminder {
     private const val NOTIFICATION_ID = 2
     private const val ALARM_REQUEST = 77
 
-    /** A screen-off gap this long counts as a real break and restarts the timer. */
-    private const val RESET_GAP_MS = 20_000L
+    /** Turning the screen off always starts a new count (0 = no grace period). */
+    private const val RESET_GAP_MS = 0L
 
     private var appContext: Context? = null
     private var screenOn = false
@@ -80,6 +80,23 @@ object BreakReminder {
     /** The screen really turned on (a system event). */
     fun onScreenOn(c: Context) {
         handleOn(c.applicationContext, true)
+    }
+
+    /** Fires the reminder if it is due. The foreground service calls this every second. */
+    fun checkDue(c: Context) {
+        val app = c.applicationContext
+        if (!screenOn || nextDue == 0L || !Prefs.breakEnabled(app)) return
+        if (SystemClock.elapsedRealtime() >= nextDue) onAlarm(app)
+    }
+
+    /** Changes whenever the planned reminder changes; 0 when nothing is planned. */
+    fun dueKey(c: Context): Long =
+        if (screenOn && nextDue != 0L && Prefs.breakEnabled(c.applicationContext)) nextDue else 0L
+
+    /** Wall-clock time of the next reminder, or 0. */
+    fun dueWallClock(c: Context): Long {
+        val key = dueKey(c)
+        return if (key == 0L) 0L else System.currentTimeMillis() + (key - SystemClock.elapsedRealtime())
     }
 
     private fun newSession(app: Context, now: Long, interval: Long) {
