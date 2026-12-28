@@ -257,6 +257,13 @@ class MainActivity : Activity() {
         })
         root.addView(secondsBar)
 
+        val btnAccess = Button(this)
+        btnAccess.text = "Turn on 'Eye break timer' in Accessibility (most reliable)"
+        btnAccess.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        root.addView(btnAccess)
+
         val btnOverlay = Button(this)
         btnOverlay.text = "Allow display over other apps (for the break screen)"
         btnOverlay.setOnClickListener {
@@ -269,10 +276,14 @@ class MainActivity : Activity() {
         val btnTest = Button(this)
         btnTest.text = "Test the break screen now"
         btnTest.setOnClickListener {
-            if (Settings.canDrawOverlays(this)) {
+            if (BreakOverlay.canShow(this)) {
                 BreakOverlay.show(this, Prefs.breakSeconds(this))
             } else {
-                Toast.makeText(this, "Allow display over other apps first.", Toast.LENGTH_LONG).show()
+                Toast.makeText(
+                    this,
+                    "Turn on the accessibility helper or allow display over other apps first.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
         root.addView(btnTest)
@@ -325,6 +336,9 @@ class MainActivity : Activity() {
         } else {
             "Usage access is OFF. Tap the first button and allow it."
         }
+        status.text = status.text.toString() + "\nAccessibility helper: " +
+            if (BreakAccessibilityService.instance != null) "ON"
+            else "OFF (turn it on for reliable reminders)"
         preview.setImageBitmap(Renderer.render(this, ms))
     }
 
