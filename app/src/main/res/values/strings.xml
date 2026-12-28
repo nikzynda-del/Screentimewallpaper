@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">Keeps the eye break timer running while other apps are open and shows the break screen over them. It does not read or store anything from your screen.</string>
+</resources>
