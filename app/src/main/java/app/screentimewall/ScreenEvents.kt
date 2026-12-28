@@ -1,5 +1,6 @@
 package app.screentimewall
 
+import android.accessibilityservice.AccessibilityService
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,6 +9,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -26,6 +28,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -162,7 +165,7 @@ object BreakReminder {
         }
         screenOn = true
         val seconds = Prefs.breakSeconds(app)
-        val useOverlay = Prefs.breakOverlay(app) && Settings.canDrawOverlays(app)
+        val useOverlay = Prefs.breakOverlay(app) && BreakOverlay.canShow(app)
         logAlarm(app, if (useOverlay) "break screen shown" else "notification only")
         nextDue = now + seconds * 1000L + interval
         arm(app)
@@ -252,6 +255,11 @@ object BreakOverlay {
     private var number: TextView? = null
     private var endAt = 0L
     private var focusRequest: AudioFocusRequest? = null
+    private var windowManager: WindowManager? = null
+
+    /** True when the break screen can be drawn: accessibility helper on, or the overlay permission. */
+    fun canShow(c: Context): Boolean =
+        BreakAccessibilityService.instance != null || Settings.canDrawOverlays(c.applicationContext)
 
     private val skip = Runnable { dismiss() }
 
@@ -269,7 +277,7 @@ object BreakOverlay {
 
     fun show(c: Context, seconds: Int) {
         val app = c.applicationContext
-        if (view != null || !Settings.canDrawOverlays(app)) return
+        if (view != null || !canShow(app)) return
         appContext = app
         val density = app.resources.displayMetrics.density
         val pad = (24 * density).toInt()
@@ -321,13 +329,18 @@ object BreakOverlay {
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            if (BreakAccessibilityService.instance != null) {
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            },
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         )
-        val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val wm = (BreakAccessibilityService.instance ?: app)
+            .getSystemService(Context.WINDOW_SERVICE) as WindowManager
         try {
             wm.addView(root, lp)
         } catch (e: Exception) {
@@ -335,6 +348,7 @@ object BreakOverlay {
             return
         }
         view = root
+        windowManager = wm
         number = count
         endAt = SystemClock.elapsedRealtime() + seconds * 1000L
         vibrate(app)
@@ -349,7 +363,7 @@ object BreakOverlay {
         val v = view
         if (app != null && v != null) {
             try {
-                val wm = app.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                val wm = windowManager ?: (app.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
                 wm.removeView(v)
             } catch (e: Exception) {
                 // Already removed.
@@ -357,6 +371,7 @@ object BreakOverlay {
             resumeMedia(app)
         }
         view = null
+        windowManager = null
         number = null
     }
 
@@ -436,5 +451,75 @@ object ScreenEvents {
                 Log.w("ScreenTimeWall", "Could not refresh the lock screen", e)
             }
         }.start()
+    }
+}
+
+/**
+ * Optional helper. The system does not put accessibility services to sleep, so this keeps the
+ * eye break timer running while other apps are open and draws the break screen without needing
+ * the "display over other apps" permission. It does not read anything from the screen.
+ */
+class BreakAccessibilityService : AccessibilityService() {
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var registered = false
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            BreakReminder.checkDue(applicationContext)
+            handler.postDelayed(this, 1000L)
+        }
+    }
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> ScreenEvents.onScreenOff(context)
+                Intent.ACTION_SCREEN_ON -> ScreenEvents.onScreenOn(context)
+            }
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        val filter = IntentFilter()
+        filter.addAction(Intent.ACTION_SCREEN_OFF)
+        filter.addAction(Intent.ACTION_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(receiver, filter)
+        }
+        registered = true
+        BreakReminder.start(this)
+        handler.removeCallbacks(ticker)
+        handler.post(ticker)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Not used: the service never looks at the screen content.
+    }
+
+    override fun onInterrupt() {}
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        handler.removeCallbacks(ticker)
+        if (registered) {
+            try {
+                unregisterReceiver(receiver)
+            } catch (e: Exception) {
+                // Already unregistered.
+            }
+            registered = false
+        }
+        BreakOverlay.dismiss()
+        instance = null
+        return super.onUnbind(intent)
+    }
+
+    companion object {
+        @Volatile
+        var instance: BreakAccessibilityService? = null
     }
 }
