@@ -20,6 +20,8 @@
 
     <application
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="Screen time wallpaper"
         android:supportsRtl="true">
 
